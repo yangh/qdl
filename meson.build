@@ -19,9 +19,16 @@ else
 endif
 
 # Dependencies
-libusb_dep = dependency('libusb-1.0')
-libxml_dep = dependency('libxml-2.0')
-libzip_dep = dependency('libzip')
+# When static linking is requested, resolve the static archives (.a) of the
+# external libraries through pkg-config so the final qdl executable does not
+# depend on any shared object at runtime. This requires the corresponding
+# static development packages (e.g. libusb-1.0-0-dev provides libusb-1.0.a)
+# to be installed.
+static_link = get_option('static')
+
+libusb_dep = dependency('libusb-1.0', static: static_link)
+libxml_dep = dependency('libxml-2.0', static: static_link)
+libzip_dep = dependency('libzip', static: static_link)
 help2man = find_program('help2man', required: false)
 cmocka_dep = dependency('cmocka', required: get_option('tests'))
 
@@ -74,10 +81,45 @@ shared_lib = static_library('qdl_common', common_sources,
 )
 
 # --- qdl executable ---
+# -static tells the linker to prefer static archives for every object on the
+# link line, including the compiler runtime (CRT/libgcc/winpthread), so the
+# resulting binary is fully self-contained. Only applied on the qdl target:
+# the unit tests link against cmocka dynamically and would fail to link with
+# -static unless a static cmocka is available.
+qdl_link_args = []
+qdl_extra_deps = []
+if static_link
+  qdl_link_args += ['-static']
+
+  # libusb pulls in libudev on Linux. The project keeps locally built static
+  # archives (libudev.a from systemd, libzip.a) under libs/lib; expose that
+  # directory to the linker so -ludev resolves to the static archive instead
+  # of the system's shared libudev.
+  if host_machine.system() == 'linux'
+    qdl_link_args += '-L' + meson.project_source_root() / 'libs' / 'lib'
+  endif
+
+  # Some static archives in the dependency graph pull in symbols that their
+  # .pc files do not advertise, so they must be named explicitly on the link
+  # line. Concretely, on Linux: the libudev.a shipped with this tree is built
+  # from systemd and references libcap, while libxml2's static form drags in
+  # ICU, a C++ library whose runtime (libstdc++) and threading backends would
+  # otherwise go unresolved under -static. Probe each one so the build only
+  # asks for what the toolchain actually provides.
+  cc = meson.get_compiler('c')
+  foreach lib : ['cap', 'stdc++', 'pthread', 'dl']
+    found = cc.find_library(lib, required: false, static: true)
+    if found.found()
+      qdl_extra_deps += found
+    endif
+  endforeach
+endif
+
 qdl_exe = executable('qdl',
   sources : qdl_sources + [version_h],
   link_with: shared_lib,
-  dependencies : common_compile_dep,
+  dependencies : common_compile_dep + qdl_extra_deps,
+  link_args : qdl_link_args,
   include_directories : inc,
   install : true
 )

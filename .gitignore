@@ -10,5 +10,6 @@ ks
 compile_commands.json
 .cache
 version.h
+/libs/
 .scripts
 .checkpatch-camelcase.git.

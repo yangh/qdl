@@ -1,2 +1,3 @@
 option('VERSION', type: 'string', value: '', description: 'Project version')
 option('tests', type: 'feature', value: 'auto', description: 'Build unit tests (requires cmocka)')
+option('static', type: 'boolean', value: false, description: 'Link the qdl executable statically (requires static versions of libusb, libxml2 and libzip)')

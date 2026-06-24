@@ -59,6 +59,76 @@ meson setup build
 meson compile -C build
 ```
 
+### Static build
+
+Pass `-Dstatic=true` to link the `qdl` binary fully statically, producing a
+self-contained executable with no runtime shared-library dependencies. This is
+useful for shipping a single binary to hosts that lack the development (or even
+runtime) libraries.
+
+Static linking requires the *static* archives of every dependency, not just the
+shared ones the `-dev` packages install. On Linux, the three external libraries
+plus their transitive dependencies must all be available as `.a` files:
+
+```bash
+# Static archives shipped by the regular -dev packages on Debian/Ubuntu.
+sudo apt install libxml2-dev libusb-1.0-0-dev libzip-dev \
+                 libbz2-dev liblzma-dev libzstd-dev libssl-dev zlib1g-dev \
+                 libstdc++-13-dev
+# libcap is needed by the libudev.a that libusb links against.
+sudo apt install libcap-dev
+```
+
+Both libusb and libzip pull in libraries whose static archives are not packaged
+on most distros, so they are built from source and placed under `libs/`. This
+directory is a local staging area for locally built static dependencies (it is
+git-ignored), and the build system adds `libs/lib` to the link path under
+`-Dstatic=true` so `-ludev` resolves there.
+
+libusb depends on libudev; build it once from the
+[systemd](https://github.com/systemd/systemd) source tree and drop the archive
+next to libzip:
+
+```bash
+# From the systemd source tree:
+meson setup build -Dstatic-libudev=true
+meson compile -C build
+cp build/src/lib/libudev.a /path/to/qdl/libs/lib/libudev.a
+```
+
+[libzip](https://github.com/nih-at/libzip) is built the same way and installed
+into `libs/`, which produces the `libzip.pc` that Meson discovers via
+`PKG_CONFIG_PATH`:
+
+```bash
+# From the libzip source tree:
+cmake -S . -B build-static \
+  -DCMAKE_INSTALL_PREFIX=/path/to/qdl/libs \
+  -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF \
+  -DBUILD_REGRESS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_DOC=OFF
+cmake --build build-static --target zip
+cmake --install build-static
+```
+
+With the static archives in place, configure and compile:
+
+```bash
+PKG_CONFIG_PATH=$PWD/libs/lib/pkgconfig meson setup build-static -Dstatic=true
+PKG_CONFIG_PATH=$PWD/libs/lib/pkgconfig meson compile -C build-static
+```
+
+Verify the result has no dynamic dependencies:
+
+```bash
+ldd build-static/qdl   # "not a dynamic executable"
+```
+
+> **Note:** glibc emits warnings such as `Using 'getpwuid' in statically linked
+> applications requires at runtime the shared libraries from the glibc version
+> used for linking`. These are inherent to static linking against glibc, not
+> errors; the binary still runs, but NSS lookups (e.g. user/group resolution
+> inside libudev) only work on hosts with a compatible glibc.
+
 ## Use QDL
 
 ### EDL mode
